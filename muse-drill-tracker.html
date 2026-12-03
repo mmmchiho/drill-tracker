@@ -84,6 +84,7 @@ nav.tabs button.on{color:var(--teal)}
 .cell.today{box-shadow:inset 0 0 0 3px #fff}
 .cell.pending{box-shadow:inset 0 0 0 3px #fff}
 .cell.pending:not(.done):not(.weak):not(.reviewed){box-shadow:inset 0 0 0 2px var(--ink)}
+.cell.rep-off{opacity:.38}
 .legend{display:flex;flex-wrap:wrap;gap:6px 12px;font-size:11.5px;color:var(--sub);margin-top:8px}
 .sw{display:inline-block;width:12px;height:12px;border-radius:3px;vertical-align:-1px;margin-right:3px}
 .sw.b{background:var(--blue)}.sw.r{background:var(--red)}.sw.o{background:var(--blue);border:1px solid var(--line);box-shadow:inset 0 0 0 2px #fff;width:13px;height:13px}
@@ -678,7 +679,7 @@ function doUndo(logIds,pages){
 <script>
 "use strict";
 /* ============ RECORD view ============ */
-var recDate=todayStr(), recDrillId=null, pending={}, memoEditPage=null, returnToProgress=false, progressScrollY=0;
+var recDate=todayStr(), recDrillId=null, pending={}, recMode="normal", repeatPending={}, memoEditPage=null, returnToProgress=false, progressScrollY=0;
 function cycleState(cur){
   if(!cur)return "done";
   if(cur==="done")return "weak";
@@ -701,9 +702,12 @@ function renderRecord(){
   var m=pageMap(d.id);
   var todaysPages={};S.logs.forEach(function(l){if(l.date===recDate&&l.drillId===d.id)l.changes.forEach(function(c){todaysPages[c.p]=true})});
   var cells="";
+  var repeatMode=(recMode==="repeat");
   for(var p=1;p<=total;p++){
-    var saved=m[String(p)];var cur=(String(p) in pending)?pending[String(p)]:(saved?saved.s:null);
-    var cls="cell"+(cur?" "+cur:"")+(todaysPages[p]?" today":"")+((String(p) in pending)?" pending":"");
+    var saved=m[String(p)];var cur,pend;
+    if(repeatMode){cur=saved?saved.s:null;pend=!!repeatPending[String(p)]}
+    else{cur=(String(p) in pending)?pending[String(p)]:(saved?saved.s:null);pend=(String(p) in pending)}
+    var cls="cell"+(cur?" "+cur:"")+(todaysPages[p]?" today":"")+(pend?" pending":"")+((repeatMode&&cur!=="done"&&cur!=="reviewed")?" rep-off":"");
     cells+='<button class="'+cls+'" data-cell="'+p+'">'+p+(cur==="reviewed"?'<span class="fuku">復</span>':"")+"</button>";
   }
   if(!total)cells='<p class="muted">この教材は総ページ数が未設定です。進捗タブの編集から設定できます。</p>';
@@ -770,10 +774,12 @@ function renderRecord(){
    '<h1>記録</h1>'+
    '<div class="card"><label class="flabel" style="margin-top:0">日付</label><input type="date" id="recDate" value="'+recDate+'">'+
    '<label class="flabel">教材</label><div class="dd"><button class="dd-btn" id="ddBtn"><span class="s1">'+esc(seriesOf(d.name))+'</span><span class="s2" style="color:#1c2321">'+esc(shortOf(d.name))+statusIcon(d)+'</span></button><div class="dd-list" id="ddList" style="display:none">'+ddList+"</div></div>"+
+   '<div class="rowflex" style="margin-top:10px"><button class="btn '+(repeatMode?"subbtn":"")+' grow" id="modeNormal" style="min-height:38px">通常モード</button><button class="btn '+(repeatMode?"":"subbtn")+' grow" id="modeRepeat" style="min-height:38px">🔁 もう一度やった</button></div>'+
+   (repeatMode?'<p class="small muted" style="margin:6px 0 0">実施済み（青）と復習済み（青＋復）のページが対象です。タップすると、選んだ日に「もう一度やった」の印が付きます（もう一度タップで取り消し）。保存してもページの状態は変わりません。</p>':"")+
    '<div class="grid">'+cells+'</div>'+schedHtml+stillHtml+
-   '<div class="legend"><span><span class="sw b"></span>実施済み</span><span><span class="sw r"></span>苦手（未復習）</span><span><span class="sw b"></span>＋復＝苦手だったが復習済み</span><span><span class="sw o"></span>枠＝選んだ日に変更したページ</span><span>タップするたびに切り替わります</span></div>'+
+   '<div class="legend"><span><span class="sw b"></span>実施済み</span><span><span class="sw r"></span>苦手（未復習）</span><span><span class="sw b"></span>＋復＝苦手だったが復習済み</span><span><span class="sw o"></span>枠＝選んだ日に変更したページ</span><span>'+(repeatMode?"タップで「もう一度やった」の付け外し":"タップするたびに切り替わります")+'</span></div>'+
    '<div style="height:1.45em" aria-hidden="true"></div>'+
-   '<button class="btn" id="recSave" style="width:100%"'+(Object.keys(pending).length?"":' disabled')+'>'+(Object.keys(pending).length?("保存する（変更 "+Object.keys(pending).length+"件）"):"保存する")+'</button></div>'+
+   '<button class="btn" id="recSave" style="width:100%"'+((Object.keys(pending).length+Object.keys(repeatPending).length)?"":' disabled')+'>'+((Object.keys(pending).length+Object.keys(repeatPending).length)?("保存する（変更 "+(Object.keys(pending).length+Object.keys(repeatPending).length)+"件）"):"保存する")+'</button></div>'+
    '<div class="card"><div style="font-weight:800;margin-bottom:6px">その他の記録</div>'+
    '<label class="flabel" style="margin-top:0">項目名（なわとび、お教室の復習プリント など）</label><input type="text" id="freeTitle" placeholder="項目名">'+
    '<label class="flabel">メモ（任意）</label><input type="text" id="freeMemo" placeholder="メモ">'+
@@ -781,7 +787,7 @@ function renderRecord(){
    '<div class="card"><div style="font-weight:800;margin-bottom:2px">苦手メモ</div>'+memoHtml+"</div>"+
    '<div class="card"><div style="font-weight:800;margin-bottom:2px">直近の記録</div>'+recentHtml+"</div>";
   var bp=$("#backProg");if(bp)bp.onclick=function(){returnToProgress=false;switchTab("progress");setTimeout(function(){window.scrollTo(0,progressScrollY)},50)};
-  $("#recDate").onchange=function(e){recDate=e.target.value;pending={};memoEditPage=null;renderRecord()};
+  $("#recDate").onchange=function(e){recDate=e.target.value;pending={};repeatPending={};memoEditPage=null;renderRecord()};
   var ddOpen=false;var ddBtn=$("#ddBtn"),ddL=$("#ddList");
   /* Opening the picker scrolls the list so the currently selected drill is
      in view (centered when possible). Without this the long grouped list
@@ -800,16 +806,33 @@ function renderRecord(){
   }
   ddBtn.onclick=function(e){e.stopPropagation();ddOpen=!ddOpen;ddL.style.display=ddOpen?"block":"none";if(ddOpen)scrollDdToSelected()};
   document.addEventListener("click",function(){if(ddOpen){ddOpen=false;ddL.style.display="none"}});
-  ddL.querySelectorAll("[data-pick]").forEach(function(b){b.onclick=function(e){e.stopPropagation();recDrillId=b.dataset.pick;pending={};memoEditPage=null;renderRecord()}});
+  ddL.querySelectorAll("[data-pick]").forEach(function(b){b.onclick=function(e){e.stopPropagation();recDrillId=b.dataset.pick;pending={};repeatPending={};memoEditPage=null;renderRecord()}});
   el.querySelectorAll("[data-cell]").forEach(function(c){c.onclick=function(){
-    var p=c.dataset.cell;var saved2=m[p];var cur2=(p in pending)?pending[p]:(saved2?saved2.s:null);
+    var p=c.dataset.cell;
+    if(recMode==="repeat"){
+      // Repeat mode: only pages already done / reviewed can be marked as
+      // done again on the selected date. The mark is display + log only —
+      // the saved page state is never touched (see the save handler).
+      if(p in pending)return;
+      var sv=m[p];if(!sv||(sv.s!=="done"&&sv.s!=="reviewed"))return;
+      if(repeatPending[p])delete repeatPending[p];else repeatPending[p]=true;
+      renderRecord();return;
+    }
+    var saved2=m[p];var cur2=(p in pending)?pending[p]:(saved2?saved2.s:null);
     var nxt=cycleState(cur2);
     // if next equals saved state, no pending
     if(nxt===(saved2?saved2.s:null))delete pending[p];else pending[p]=nxt;
     renderRecord();
   }});
+  var mnBtn=$("#modeNormal"),mrBtn=$("#modeRepeat");
+  if(mnBtn)mnBtn.onclick=function(){if(recMode!=="normal"){recMode="normal";renderRecord()}};
+  if(mrBtn)mrBtn.onclick=function(){if(recMode!=="repeat"){recMode="repeat";renderRecord()}};
   $("#recSave").onclick=function(){
-    var keys=Object.keys(pending);if(!keys.length){toast("変更がありません");return}
+    var keys=Object.keys(pending);
+    // Pages marked in repeat mode that also carry a state change are logged
+    // by that state change alone; a pure repeat entry is added per page.
+    var repKeys=Object.keys(repeatPending).filter(function(k){return !(k in pending)});
+    if(!keys.length&&!repKeys.length){toast("変更がありません");return}
     var changes=[];
     keys.forEach(function(k){
       var p=+k;var before=m[k]?JSON.parse(JSON.stringify(m[k])):null;var target=pending[k];
@@ -824,8 +847,19 @@ function renderRecord(){
       if(before&&before.first&&before.first<recDate&&target!==null)changes[changes.length-1].repeat=true;
       if(target==="done"&&before&&before.s==="reviewed")changes[changes.length-1].repeat=true;
     });
+    repKeys.forEach(function(k){
+      var st=m[k];if(!st||(st.s!=="done"&&st.s!=="reviewed"))return;
+      // before === after on purpose: saving a repeat writes only a log
+      // entry (repeat:true). The page state — done/reviewed, first date,
+      // weak registration, review schedule — is left exactly as it was,
+      // and undoing the log entry restores the identical snapshot, so a
+      // repeat can be cancelled from the log tab without side effects.
+      var snap=JSON.parse(JSON.stringify(st));
+      changes.push({p:+k,before:snap,after:JSON.parse(JSON.stringify(st)),repeat:true});
+    });
+    if(!changes.length){toast("変更がありません");return}
     S.logs.push({id:uid(),date:recDate,drillId:d.id,changes:changes,kind:"record"});
-    pending={};save();render();toast("保存しました");
+    pending={};repeatPending={};save();render();toast("保存しました");
   };
   el.querySelectorAll("[data-stillweak]").forEach(function(b){b.onclick=function(){
     var p=+b.dataset.stillweak;var st=m[String(p)];if(!st||st.s!=="weak"){toast("対象のページが見つかりませんでした");return}
@@ -890,7 +924,7 @@ function renderProgress(){
   el.querySelectorAll("[data-jump]").forEach(function(b){b.onclick=function(){var t=document.getElementById(b.dataset.jump);if(t)t.scrollIntoView({behavior:"smooth"})}});
   el.querySelectorAll("[data-edit]").forEach(function(b){b.onclick=function(){editDrillId=b.dataset.edit;renderProgress()}});
   el.querySelectorAll("[data-edclose]").forEach(function(b){b.onclick=function(){editDrillId=null;renderProgress()}});
-  el.querySelectorAll("[data-gorec]").forEach(function(b){b.onclick=function(){recDrillId=b.dataset.gorec;pending={};returnToProgress=true;progressScrollY=window.scrollY;switchTab("record")}});
+  el.querySelectorAll("[data-gorec]").forEach(function(b){b.onclick=function(){recDrillId=b.dataset.gorec;pending={};repeatPending={};returnToProgress=true;progressScrollY=window.scrollY;switchTab("record")}});
   el.querySelectorAll("[data-edsave]").forEach(function(b){b.onclick=function(){
     var d=drillById(b.dataset.edsave);if(!d)return;
     d.name=$("#edName").value.trim()||d.name;
@@ -1088,7 +1122,7 @@ function renderSave(){
   '<div class="card"><div style="font-weight:800">文字の大きさ</div><p class="small muted">アプリ全体（タブバーも含む）の表示の大きさを切り替えます。設定はこの端末に保存され、次回開いたときもそのまま使えます。</p>'+
   '<div class="rowflex">'+fsBtn("std","標準")+fsBtn("big","大きめ")+fsBtn("xl","特大")+"</div></div>"+
   '<div class="card"><div style="font-weight:800">バックアップ</div><p class="small muted">データはこの端末のブラウザ内（localStorage）にのみ保存され、外部に送信されることはありません。週に1回ほど書き出しをして保管してください。</p>'+
-  '<p class="small muted">ファイルの版：2026-11-28 v21（新教材「(新版)ばっちりくんドリル 51. 線対称図形【基礎編】」（30ページ・未着手）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。同じ番号の別シリーズ教材（単元別51「重ね点図形」）とは区別して判定する。復習タブの「一時ストップ中の教材の復習」は、開いた状態で「メインに戻す」などを押しても再描画で閉じないよう開閉状態を保持。記録タブの教材プルダウンは、開いたときに選択中の教材が見える位置までスクロールして開くよう変更。あわせて v20 の内容：復習リストに完了済みのページが残る不具合を修正：旧形式バックアップの取り込みで、苦手エントリの done（完了）は「そのエントリの全ページが復習済み」の意味として解釈するよう変更（従来は donePages に載ったページだけを復習済みとみなしていたため、完了済みのページが未復習として復活していた）。取り込み済みの既存データも、読み込み時に一度だけ自動修復する：苦手登録より後の学習ログがあり、その後苦手として再登録されていないページを、復習済み（復習日＝そのログの日付）に直す。単体版で記録したデータの状態は変わらない。あわせて v19 の内容：ログの日別表示で、同じ日・同じ教材の記録が複数のカードに分かれる不具合を修正：記録方法が違っても（記録タブ／復習の「復習した」／「やった・まだ苦手」など）「日付×教材」で1枚のカードにまとめ、全ページをページ番号順に横並び表示。日の集計の「◯冊」は教材数で数え直し。✕の取り消しはまとめたカード内の全ページから選べる。記録ページの「直近の記録」も同日の分を1行にまとめ、日付を固定幅の列にしてページの開始位置が縦にそろうようにした。進捗の並びは全シリーズで番号順に統一し、完了した教材も最後尾に送らず番号の位置に置く（記録の教材プルダウンも同じ）。新教材「ひとりでとっくん単元別 83 3×3方眼上の記憶」（30ページ）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。保存形式は変更なし）</p>'+
+  '<p class="small muted">ファイルの版：2026-12-03 v22（記録タブに「🔁 もう一度やった」モードを追加：グリッド上の切り替えボタンで通常モードと切り替え、実施済み（青）・復習済み（青＋復）のページをタップすると、選んだ日に再実施した印（白枠）が付く（再タップで取り消し。未実施・苦手（赤）のページは対象外で薄く表示）。保存するとページの状態（done／reviewed・初回実施日・苦手登録・復習予定日）は一切変えず、その日の学習ログに再実施（repeat）として記録される。保存ボタンの「変更 N件」には再実施の件数も数え、再実施だけでも保存できる。ログタブでは従来どおり🔁で表示され、週間集計の延べ枚数にも含まれる。ログの✕取り消しでは再実施のログだけが消え、ページの状態は変わらない。保存形式は変更なし。あわせて v21 の内容：新教材「(新版)ばっちりくんドリル 51. 線対称図形【基礎編】」（30ページ・未着手）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。同じ番号の別シリーズ教材（単元別51「重ね点図形」）とは区別して判定する。復習タブの「一時ストップ中の教材の復習」は、開いた状態で「メインに戻す」などを押しても再描画で閉じないよう開閉状態を保持。記録タブの教材プルダウンは、開いたときに選択中の教材が見える位置までスクロールして開くよう変更。あわせて v20 の内容：復習リストに完了済みのページが残る不具合を修正：旧形式バックアップの取り込みで、苦手エントリの done（完了）は「そのエントリの全ページが復習済み」の意味として解釈するよう変更（従来は donePages に載ったページだけを復習済みとみなしていたため、完了済みのページが未復習として復活していた）。取り込み済みの既存データも、読み込み時に一度だけ自動修復する：苦手登録より後の学習ログがあり、その後苦手として再登録されていないページを、復習済み（復習日＝そのログの日付）に直す。単体版で記録したデータの状態は変わらない。あわせて v19 の内容：ログの日別表示で、同じ日・同じ教材の記録が複数のカードに分かれる不具合を修正：記録方法が違っても（記録タブ／復習の「復習した」／「やった・まだ苦手」など）「日付×教材」で1枚のカードにまとめ、全ページをページ番号順に横並び表示。日の集計の「◯冊」は教材数で数え直し。✕の取り消しはまとめたカード内の全ページから選べる。記録ページの「直近の記録」も同日の分を1行にまとめ、日付を固定幅の列にしてページの開始位置が縦にそろうようにした。進捗の並びは全シリーズで番号順に統一し、完了した教材も最後尾に送らず番号の位置に置く（記録の教材プルダウンも同じ）。新教材「ひとりでとっくん単元別 83 3×3方眼上の記憶」（30ページ）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。保存形式は変更なし）</p>'+
   '<button class="btn" id="svExport" style="width:100%">JSONを書き出す（ダウンロード）</button>'+
   '<button class="btn subbtn" id="svHtml" style="width:100%;margin-top:8px">単体HTMLを書き出す（muse-drill-tracker.html）</button>'+
   '<label class="flabel">バックアップを読み込む（旧GitHub版の形式にも対応）</label><input type="file" id="svImport" accept=".json,application/json"></div>'+
@@ -1123,7 +1157,7 @@ function renderSave(){
         if(data.app==="doriru-tracker"&&data.version===2){importOwn(data)}
         else if(data.drills&&data.logs){importOld(data)}
         else{toast("対応していない形式のファイルです");return}
-        recDrillId=null;pending={};logSelDate=null;logShowAll=true;switchTab("log");toast("読み込みました");
+        recDrillId=null;pending={};repeatPending={};logSelDate=null;logShowAll=true;switchTab("log");toast("読み込みました");
       }catch(err){toast("読み込みに失敗しました")}
     };r.readAsText(f);
   };
