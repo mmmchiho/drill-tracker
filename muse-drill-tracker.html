@@ -144,6 +144,17 @@ a.dl{color:var(--teal);font-weight:700}
 .dd-btn,.dd-btn .s2,.dd-item{color:#1c2321 !important}
 .dd-btn .s1{color:#5c6663 !important}
 .dd-head{color:#5c6663 !important}
+/* class prints (お教室プリント) */
+.pill.weakpill{background:var(--red);color:#fff}
+.pill.classpill{background:#ccfbf1;color:#115e59}
+.cp-grid{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
+.cp-chip{border:1.5px solid var(--blue);background:var(--blue);color:#fff;border-radius:999px;padding:6px 11px;font-weight:800;font-size:13px;min-height:36px}
+.cp-chip.weak{background:var(--red);border-color:var(--red)}
+.cp-chip.reviewed{background:var(--blue);border-color:var(--blue);box-shadow:inset 0 0 0 2px #fff}
+.cp-chip.dup{background:var(--input);border-color:var(--line);color:var(--sub);text-decoration:line-through}
+.cp-seg{min-height:38px;padding:6px 4px;font-size:12.5px}
+.cp-toggle{display:flex;align-items:center;gap:8px;width:100%;background:none;border:none;padding:2px 0;text-align:left;font-weight:800;min-height:40px}
+.cp-chev{flex:none;color:var(--teal);font-size:16px;font-weight:800}
 </style>
 </head>
 <body>
@@ -235,9 +246,9 @@ function normName(name){return String(name||"").replace(/[\s　]/g,"").replace(/
 
 /* ============ state ============ */
 var S=null;
-function blankState(){return {version:2,drills:[],pages:{},logs:[],freeLogs:[],goods:[]}}
+function blankState(){return {version:2,drills:[],pages:{},logs:[],freeLogs:[],goods:[],classPrints:[],classLogs:[]}}
 function load(){
-try{var raw=localStorage.getItem(LS_KEY);if(raw){S=JSON.parse(raw);if(S&&S.version===2){normalizeStateDates();var dirty=repairWeakFromLogs();if(ensureNewDrills())dirty=true;if(dirty)save();return}}}catch(e){}
+try{var raw=localStorage.getItem(LS_KEY);if(raw){S=JSON.parse(raw);if(S&&S.version===2){ensureClassData();normalizeStateDates();var dirty=repairWeakFromLogs();if(ensureNewDrills())dirty=true;if(dirty)save();return}}}catch(e){}
 S=blankState();
 }
 /* Drills added after the user's data already exists on her device: a new
@@ -273,6 +284,8 @@ function normalizeStateDates(){
   (S.freeLogs||[]).forEach(function(f){f.date=normDay(f.date)});
   (S.goods||[]).forEach(function(g){if(g.created)g.created=normDay(g.created);if(g.remind)g.remind=normDay(g.remind);if(g.doneDate)g.doneDate=normDay(g.doneDate)});
   Object.keys(S.pages||{}).forEach(function(id){var m=S.pages[id];Object.keys(m).forEach(function(k){var st=m[k];if(!st)return;["first","weakDate","remind","reviewedDate"].forEach(function(f){if(st[f])st[f]=normDay(st[f])})})});
+  (S.classPrints||[]).forEach(function(cp){["date","weakDate","remind","reviewedDate"].forEach(function(f){if(cp[f])cp[f]=normDay(cp[f])})});
+  (S.classLogs||[]).forEach(function(ev){ev.date=normDay(ev.date)});
 }
 /* One-time repair (v20) for page states produced by the old import, which
    read a completed weak entry as reviewed only for the pages listed in
@@ -362,6 +375,139 @@ function cmpByNumber(a,b){var ka=drillKey(a),kb=drillKey(b);if(ka[0]!==kb[0])ret
    lists agree. 一時ストップ drills are not reordered either. */
 function cmpDrills(a,b){return cmpByNumber(a,b)}
 function statusIcon(d){var es=effStatus(d);return es==="完了"?" ☑️":(es==="一時ストップ"?" 🚫":"")}
+
+/* ============ class prints (お教室プリント) core ============
+   Classroom prints have no fixed total page count, so they are NOT drills.
+   Each sheet is one record identified by kind + year + month + week + page,
+   displayed as a code like 12-②-1 (December, week 2, page 1). The year is
+   kept in the data (and in the duplicate check) so next December's 12-②-1
+   is a different sheet, even though the displayed code is the same.
+   classPrints = the sheets themselves (status done / weak / reviewed,
+   weakDate / remind / reviewedDate like drill weak pages).
+   classLogs   = dated events (first done, review re-dos) so the log tab and
+   weekly counts can count classroom sheets separately from home drills.
+   Both arrays ride along in the JSON backup (exportData / importOwn);
+   older backups without them simply start empty. */
+/*__CP_CORE_START__*/
+var CP_KINDS=["メリー宿題","メリー復習","その他"];
+var CP_WEEK_MARKS=["①","②","③","④","⑤"];
+function cpCode(month,week,page){return month+"-"+(CP_WEEK_MARKS[week-1]||week)+"-"+page}
+function ensureClassData(){
+  if(!S)return;
+  if(!Array.isArray(S.classPrints))S.classPrints=[];
+  if(!Array.isArray(S.classLogs))S.classLogs=[];
+  // Sheets without any event (e.g. hand-edited backup) get their first
+  // event synthesized from the sheet's own date so counts stay correct.
+  S.classPrints.forEach(function(cp){
+    if(!cp.code)cp.code=cpCode(cp.month,cp.week,cp.page);
+    var has=S.classLogs.some(function(ev){return ev.printId===cp.id});
+    if(!has&&cp.date)S.classLogs.push({id:uid(),date:cp.date,printId:cp.id,kind:cp.kind,code:cp.code,action:cp.status==="weak"?"weak":"done"});
+  });
+}
+function cpFind(kind,year,month,week,page){
+  var list=(S&&S.classPrints)||[];
+  for(var i=0;i<list.length;i++){var cp=list[i];if(cp.kind===kind&&+cp.year===+year&&+cp.month===+month&&+cp.week===+week&&+cp.page===+page)return cp}
+  return null;
+}
+function cpById(id){var list=(S&&S.classPrints)||[];for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];return null}
+/* Pages from the input form: range mode p.from〜p.to, or individual mode
+   "1,3,5". Returns a sorted unique list of valid page numbers (1-99),
+   capped at 60 sheets per registration. */
+function cpParsePages(mode,from,to,text){
+  var pages=[];
+  if(mode==="indiv"){
+    String(text||"").split(/[,、\s]+/).forEach(function(x){var n=parseInt(x,10);if(n>=1&&n<=99&&pages.indexOf(n)<0)pages.push(n)});
+    pages.sort(function(a,b){return a-b});
+  }else{
+    var a=parseInt(from,10),b=parseInt(to,10);
+    if(!(a>=1&&a<=99&&b>=1&&b<=99)||a>b)return [];
+    for(var n=a;n<=b&&pages.length<60;n++)pages.push(n);
+  }
+  return pages.slice(0,60);
+}
+function cpAddEvent(cp,date,action){
+  ensureClassData();
+  // One counted event per sheet per day: registering and reviewing the
+  // same sheet on the same day is one sheet that day, not two.
+  var exists=S.classLogs.some(function(ev){return ev.printId===cp.id&&ev.date===date});
+  if(exists)return null;
+  var ev={id:uid(),date:date,printId:cp.id,kind:cp.kind,code:cp.code,action:action};
+  S.classLogs.push(ev);return ev;
+}
+/* Register sheets. Same kind + same code (same year) is never registered
+   twice: those pages come back in `skipped` so the UI can say they were
+   already recorded instead of double-counting them. */
+function cpRegister(opts){
+  ensureClassData();
+  var added=[],skipped=[];
+  (opts.pages||[]).forEach(function(page){
+    if(cpFind(opts.kind,opts.year,opts.month,opts.week,page)){skipped.push(page);return}
+    var weak=opts.status==="weak";
+    var cp={id:uid(),kind:opts.kind,year:+opts.year,month:+opts.month,week:+opts.week,page:+page,
+      code:cpCode(opts.month,opts.week,page),status:weak?"weak":"done",date:opts.date,
+      weakDate:weak?opts.date:"",remind:weak?addMonths(opts.date,1):"",reviewedDate:"",
+      memo:opts.memo||"",rc:0};
+    S.classPrints.push(cp);
+    cpAddEvent(cp,opts.date,weak?"weak":"done");
+    added.push(cp);
+  });
+  return {added:added,skipped:skipped};
+}
+/* Tap cycle on a registered sheet: done -> weak -> reviewed -> done.
+   done->weak is a correction (no new counted event); weak->reviewed is a
+   re-do on `date`, so it counts that day like a drill review does. */
+function cpCyclePrint(id,date){
+  var cp=cpById(id);if(!cp)return null;
+  if(cp.status==="done"){
+    cp.status="weak";cp.weakDate=date;cp.remind=addMonths(date,1);cp.reviewedDate="";
+  }else if(cp.status==="weak"){
+    cp.status="reviewed";cp.reviewedDate=date;cp.rc=(cp.rc||0)+1;
+    cpAddEvent(cp,date,"review");
+  }else{
+    cp.status="done";cp.weakDate="";cp.remind="";cp.reviewedDate="";
+  }
+  return cp;
+}
+/* Review-tab actions for a weak sheet: "done" = reviewed, "still" = did it
+   but still weak (+1 month). Both are re-dos and count on `date`. */
+function cpReviewPrint(id,action,date){
+  var cp=cpById(id);if(!cp||cp.status!=="weak")return null;
+  cp.rc=(cp.rc||0)+1;
+  if(action==="done"){cp.status="reviewed";cp.reviewedDate=date}
+  else{cp.remind=addMonths(date,1)}
+  cpAddEvent(cp,date,action==="done"?"review":"stillWeak");
+  return cp;
+}
+function cpDeletePrint(id){
+  ensureClassData();
+  S.classPrints=S.classPrints.filter(function(cp){return cp.id!==id});
+  S.classLogs=S.classLogs.filter(function(ev){return ev.printId!==id});
+}
+/* Undo from the log tab, per event: undoing a review event puts the sheet
+   back to weak (due again); undoing the first event deletes the sheet. */
+function cpUndoEvents(eventIds){
+  ensureClassData();
+  (eventIds||[]).forEach(function(eid){
+    var ev=null;S.classLogs.forEach(function(e){if(e.id===eid)ev=e});
+    if(!ev)return;
+    if(ev.action==="review"||ev.action==="stillWeak"){
+      var cp=cpById(ev.printId);
+      if(cp){cp.status="weak";cp.reviewedDate="";cp.remind=ev.date;cp.rc=Math.max(0,(cp.rc||0)-1)}
+      S.classLogs=S.classLogs.filter(function(e){return e.id!==eid});
+    }else{
+      cpDeletePrint(ev.printId);
+    }
+  });
+}
+function cpCountBetween(start,end){
+  return ((S&&S.classLogs)||[]).filter(function(ev){return ev.date>=start&&ev.date<=end}).length;
+}
+function drillCountBetween(start,end){
+  var n=0;((S&&S.logs)||[]).forEach(function(l){if(l.date>=start&&l.date<=end)n+=(l.changes||[]).length});
+  return n;
+}
+/*__CP_CORE_END__*/
+
 </script>
 <script>
 "use strict";
@@ -461,20 +607,23 @@ function importOld(data){
   save();
 }
 function importOwn(data){
-  S={version:2,drills:data.drills||[],pages:data.pages||{},logs:data.logs||[],freeLogs:data.freeLogs||[],goods:data.goods||[]};
+  S={version:2,drills:data.drills||[],pages:data.pages||{},logs:data.logs||[],freeLogs:data.freeLogs||[],goods:data.goods||[],classPrints:data.classPrints||[],classLogs:data.classLogs||[]};
+  ensureClassData();
   normalizeStateDates();
   repairWeakFromLogs();
   ensureNewDrills();
   save();
 }
 function exportData(){
-  return {app:"doriru-tracker",version:2,exportedAt:new Date().toISOString(),drills:S.drills,pages:S.pages,logs:S.logs,freeLogs:S.freeLogs,goods:S.goods};
+  ensureClassData();
+  return {app:"doriru-tracker",version:2,exportedAt:new Date().toISOString(),drills:S.drills,pages:S.pages,logs:S.logs,freeLogs:S.freeLogs,goods:S.goods,classPrints:S.classPrints,classLogs:S.classLogs};
 }
 
 /* ============ tabs / badges ============ */
 var curTab="log";
 function dueReviewCount(){
   var t=todayStr();var c=0;
+  ((S&&S.classPrints)||[]).forEach(function(cp){if(cp.status==="weak"&&cp.remind&&cp.remind<=t)c++});
   S.drills.forEach(function(d){var es=effStatus(d);if(d.status==="終了")return;var m=S.pages[d.id]||{};Object.keys(m).forEach(function(k){var st=m[k];if(st&&st.s==="weak"&&st.remind&&st.remind<=t){if(es==="一時ストップ"&&!st.main)return;c++}})});
   return c;
 }
@@ -485,6 +634,12 @@ function refreshBadges(){
   br.style.display=r?"":"none";br.textContent=r;bg.style.display=g?"":"none";bg.textContent=g;
 }
 function switchTab(tab){
+  // Entering the record tab always starts with the お教室プリント card
+  // folded to its heading row; it only opens when tapped (cpOpen is
+  // declared with the record view below). Internal re-renders while
+  // recording class prints do not go through switchTab, so the card
+  // stays open while it is being used.
+  if(tab==="record")cpOpen=false;
   curTab=tab;
   document.querySelectorAll("nav.tabs button").forEach(function(b){b.classList.toggle("on",b.dataset.tab===tab)});
   document.querySelectorAll(".view").forEach(function(v){v.classList.remove("active")});
@@ -556,6 +711,7 @@ function logsByDate(){
   // slash form still lands on the same calendar day the detail list shows.
   S.logs.forEach(function(l){var k=normDay(l.date);(map[k]=map[k]||[]).push(l)});
   S.freeLogs.forEach(function(f){var k=normDay(f.date);(map[k]=map[k]||[]).push({freeId:f.id,free:f})});
+  (S.classLogs||[]).forEach(function(ev){var k=normDay(ev.date);(map[k]=map[k]||[]).push({classEvent:ev})});
   return map;
 }
 function renderLog(){
@@ -575,7 +731,7 @@ function renderLog(){
   var dates=Object.keys(byDate).sort().reverse();
   var showDates=logShowAll?dates:(logSelDate?[logSelDate]:(dates.length?[dates[0]]:[]));
   var detail="";
-  if(!S.logs.length&&!S.freeLogs.length){
+  if(!S.logs.length&&!S.freeLogs.length&&!(S.classLogs||[]).length){
     detail='<div class="card empty">まだ記録がありません。<br>「保存」タブからバックアップを読み込むか、「記録」タブから記録を始められます。</div>';
   } else if(!showDates.length||!showDates.some(function(d){return byDate[d]})){
     detail='<div class="card empty">この日の記録はありません。カレンダーの日付をタップすると、その日の記録が見られます。</div>';
@@ -589,9 +745,16 @@ function renderLog(){
          苦手") is stored as separate log entries, but on screen they belong
          on a single card with the pages side by side. Display-only grouping
          — the stored log format is unchanged. Free logs stay as they are. */
-      var slots=[];var groupByDrill={};
+      var slots=[];var groupByDrill={};var groupByClass={};
       items.forEach(function(it){
         if(it.free){slots.push({freeItem:it});return}
+        if(it.classEvent){
+          var cg=groupByClass[it.classEvent.kind];
+          if(!cg){cg={kind:it.classEvent.kind,events:[],byPrint:{}};groupByClass[it.classEvent.kind]=cg;slots.push({classGroup:cg})}
+          cg.events.push(it.classEvent);
+          cg.byPrint[it.classEvent.printId]=it.classEvent;
+          return;
+        }
         var g=groupByDrill[it.drillId];
         if(!g){g={drillId:it.drillId,logIds:[],byPage:{}};groupByDrill[it.drillId]=g;slots.push({group:g})}
         g.logIds.push(it.id);
@@ -605,12 +768,29 @@ function renderLog(){
       var pageKeys={};Object.keys(groupByDrill).forEach(function(id){Object.keys(groupByDrill[id].byPage).forEach(function(p){pageKeys[id+"|"+p]=true})});
       var dPages=Object.keys(pageKeys).length;
       var fCount=items.filter(function(it){return !!it.free}).length;
-      var sumParts=[];if(drillCount)sumParts.push(drillCount+"冊・"+dPages+"ページ");if(fCount)sumParts.push("その他"+fCount+"件");
+      var cpIds={};items.forEach(function(it){if(it.classEvent)cpIds[it.classEvent.printId]=true});
+      var cpCount=Object.keys(cpIds).length;
+      var sumParts=[];
+      if(drillCount)sumParts.push("おうち "+drillCount+"冊・"+dPages+"枚");
+      if(cpCount)sumParts.push("お教室プリント "+cpCount+"枚");
+      if(drillCount&&cpCount)sumParts.push("合計 "+(dPages+cpCount)+"枚");
+      if(fCount)sumParts.push("その他"+fCount+"件");
       detail+='<div style="font-weight:800;font-size:16px;margin:12px 2px 6px">'+fmtJP(ds)+'（'+["日","月","火","水","木","金","土"][(parseDate(ds)||new Date()).getDay()]+'）'+(sumParts.length?'<span class="muted" style="font-weight:400;font-size:14px;margin-left:8px">'+sumParts.join("・")+"</span>":"")+"</div>";
       slots.forEach(function(slot){
         if(slot.freeItem){
           var it=slot.freeItem;
           detail+='<div class="card"><div class="rowflex"><span class="tag">その他の記録</span><span class="grow" style="font-weight:700">'+esc(it.free.title)+'</span><button class="xbtn" data-delfree="'+it.freeId+'" aria-label="削除">✕</button></div>'+(it.free.memo?'<div class="memo-line small" style="margin-top:5px">'+esc(it.free.memo)+"</div>":"")+"</div>";
+          return;
+        }
+        if(slot.classGroup){
+          var cg2=slot.classGroup;
+          var cpPills=Object.keys(cg2.byPrint).map(function(pid){return cg2.byPrint[pid]}).sort(function(a,b){return String(a.code).localeCompare(String(b.code),undefined,{numeric:true})}).map(function(ev){
+            var cp=cpById(ev.printId);
+            var cls=cp&&cp.status==="weak"?"pill weakpill":(cp&&cp.status==="reviewed"?"pill rev-pill":"pill classpill");
+            var mark=(ev.action==="review"||ev.action==="stillWeak")?"🔁 ":"";
+            return '<span class="'+cls+'">'+mark+esc(ev.code)+(cp&&cp.status==="reviewed"?" 復":"")+"</span>";
+          }).join("");
+          detail+='<div class="card"><div class="log-series">お教室プリント</div><div class="drill-name-lg" style="margin-bottom:6px">'+esc(cg2.kind)+'</div><div class="rowflex" style="align-items:flex-start"><div class="grow">'+cpPills+'</div><button class="xbtn" data-cpundo="'+cg2.events.map(function(e){return e.id}).join(",")+'" aria-label="記録を取り消す">✕</button></div></div>';
           return;
         }
         var g=slot.group;
@@ -621,7 +801,12 @@ function renderLog(){
       });
     });
   }
-  el.innerHTML='<h1>ログ</h1><div class="card"><div class="cal-head"><button class="cal-nav" id="calPrev">‹</button><b>'+y+'年'+mo+'月</b><button class="cal-nav" id="calNext">›</button></div><div class="cal">'+cells+'</div><div style="margin-top:8px;text-align:right"><button class="btn subbtn" id="showAllBtn" style="min-height:36px">'+(logShowAll?"選択した日だけ表示":"すべての日を表示")+'</button></div></div>'+detail;
+  var wkBase=parseDate(todayStr())||new Date();var wkDow=(wkBase.getDay()+6)%7;
+  var wkStart=addDays(todayStr(),-wkDow),wkEnd=addDays(wkStart,6);
+  var wkDrill=drillCountBetween(wkStart,wkEnd),wkClass=cpCountBetween(wkStart,wkEnd);
+  var weekHtml='<div class="card" style="padding:10px 12px"><div style="font-weight:800">今週の枚数 <span class="muted small" style="font-weight:400">'+fmtMDShort(wkStart)+'〜'+fmtMDShort(wkEnd)+'・延べ</span></div>'+
+    '<div style="margin-top:3px">合計 <b>'+(wkDrill+wkClass)+'枚</b>（おうちドリル '+wkDrill+'枚 ＋ お教室プリント '+wkClass+'枚）</div></div>';
+  el.innerHTML='<h1>ログ</h1>'+weekHtml+'<div class="card"><div class="cal-head"><button class="cal-nav" id="calPrev">‹</button><b>'+y+'年'+mo+'月</b><button class="cal-nav" id="calNext">›</button></div><div class="cal">'+cells+'</div><div style="margin-top:8px;text-align:right"><button class="btn subbtn" id="showAllBtn" style="min-height:36px">'+(logShowAll?"選択した日だけ表示":"すべての日を表示")+'</button></div></div>'+detail;
   $("#calPrev").onclick=function(){var d=new Date(y,mo-2,1);logMonth=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");renderLog()};
   $("#calNext").onclick=function(){var d=new Date(y,mo,1);logMonth=d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0");renderLog()};
   $("#showAllBtn").onclick=function(){logShowAll=!logShowAll;renderLog()};
@@ -630,6 +815,23 @@ function renderLog(){
     openConfirm("この記録を削除しますか？",function(){S.freeLogs=S.freeLogs.filter(function(f){return f.id!==b.dataset.delfree});save();render();toast("削除しました")});
   }});
   el.querySelectorAll("[data-undo]").forEach(function(b){b.onclick=function(){openUndoPicker(b.dataset.undo)}});
+  el.querySelectorAll("[data-cpundo]").forEach(function(b){b.onclick=function(){openCpUndoPicker(b.dataset.cpundo)}});
+}
+function openCpUndoPicker(eventIdsCsv){
+  var ids=String(eventIdsCsv||"").split(",").filter(function(x){return x});
+  var events=(S.classLogs||[]).filter(function(e){return ids.indexOf(e.id)>=0});
+  if(!events.length)return;
+  var html='<p style="font-weight:700;margin-top:0">お教室プリント（'+esc(events[0].kind)+'）</p><p class="small muted">'+fmtJP(events[0].date)+' の記録から、取り消すプリントを選んでください。復習の記録を取り消すと苦手に戻り、最初の記録を取り消すとプリント自体が消えます。</p>';
+  events.forEach(function(ev){html+='<label class="chk"><input type="checkbox" class="cp-undo-chk" value="'+ev.id+'" checked> '+esc(ev.code)+((ev.action==="review"||ev.action==="stillWeak")?"（🔁復習）":"")+"</label>"});
+  html+='<div class="rowflex" style="margin-top:14px"><button class="btn grow" id="cpUndoGo">選んだ記録を取り消す</button><button class="btn subbtn" id="cpUndoCancel">やめる</button></div>';
+  openModal(html);
+  $("#cpUndoCancel").onclick=closeModal;
+  $("#cpUndoGo").onclick=function(){
+    var sel=Array.prototype.map.call(document.querySelectorAll(".cp-undo-chk:checked"),function(c){return c.value});
+    if(!sel.length){toast("プリントを選んでください");return}
+    closeModal();
+    openConfirm("選んだお教室プリントの記録を取り消しますか？",function(){cpUndoEvents(sel);save();render();toast("取り消しました")});
+  };
 }
 function openConfirm(msg,onYes){
   openModal('<p style="font-weight:700">'+esc(msg)+'</p><div class="rowflex" style="margin-top:14px"><button class="btn grow" id="cfYes">実行する</button><button class="btn subbtn grow" id="cfNo">やめる</button></div>');
@@ -686,10 +888,146 @@ function cycleState(cur){
   if(cur==="weak")return "reviewed";
   return null; // reviewed -> none
 }
+
+/* ---- お教室プリント input card (record tab) ---- */
+var cpKind="メリー宿題", cpYear=null, cpMonth=null, cpWeek=null, cpMode="range",
+    cpFrom=1, cpTo=1, cpPagesText="", cpStatus="done", cpMemo="", cpDeleteMode=false;
+/* The class-print card sits between the drill card and その他の記録, but
+   folded to its heading row so the record tab does not get long. The
+   inputs (種類・年月週・ページ…) and the recorded-code list only exist
+   in the DOM while cpOpen is true. */
+var cpOpen=false;
+function cpSyncDefaultsFromDate(){
+  var d=parseDate(recDate)||new Date();
+  cpYear=d.getFullYear();cpMonth=d.getMonth()+1;
+  cpWeek=Math.min(5,Math.ceil(d.getDate()/7));
+}
+function classPrintCardHtml(){
+  ensureClassData();
+  if(cpYear==null||cpMonth==null||cpWeek==null)cpSyncDefaultsFromDate();
+  var header='<button type="button" class="cp-toggle" id="cpToggle" aria-expanded="'+(cpOpen?"true":"false")+'" aria-controls="cpBody">'+
+    '<span class="grow">お教室プリント <span class="muted small" style="font-weight:400">累計 '+S.classPrints.length+'枚'+(cpOpen?"":"・タップして記録")+'</span></span>'+
+    '<span class="cp-chev" aria-hidden="true">'+(cpOpen?"▾":"▸")+"</span></button>";
+  if(!cpOpen)return '<div class="card" style="padding-top:6px;padding-bottom:6px">'+header+"</div>";
+  var kindBtns=CP_KINDS.map(function(k){
+    return '<button class="btn cp-seg grow '+(cpKind===k?"":"subbtn")+'" data-cpkind="'+k+'">'+k+"</button>";
+  }).join("");
+  var monthOpts="";for(var mm=1;mm<=12;mm++)monthOpts+='<option value="'+mm+'"'+(mm===+cpMonth?" selected":"")+">"+mm+"月</option>";
+  var weekBtns=CP_WEEK_MARKS.map(function(mark,i){
+    var w=i+1;
+    return '<button class="btn cp-seg grow '+(+cpWeek===w?"":"subbtn")+'" data-cpweek="'+w+'" aria-label="'+w+'週目">'+mark+"</button>";
+  }).join("");
+  var modeBtns='<button class="btn cp-seg grow '+(cpMode==="range"?"":"subbtn")+'" data-cpmode="range">範囲 p.〜p.</button>'+
+               '<button class="btn cp-seg grow '+(cpMode==="indiv"?"":"subbtn")+'" data-cpmode="indiv">個別 1,3,5</button>';
+  var pageInputs=cpMode==="range"
+    ? '<div class="rowflex" style="align-items:center"><span style="flex:none;font-weight:700">p.</span><input type="number" id="cpFrom" class="grow" min="1" max="99" inputmode="numeric" value="'+esc(cpFrom)+'"><span style="flex:none">〜</span><span style="flex:none;font-weight:700">p.</span><input type="number" id="cpTo" class="grow" min="1" max="99" inputmode="numeric" value="'+esc(cpTo)+'"></div>'
+    : '<input type="text" id="cpPages" inputmode="numeric" placeholder="例：1,3,5" value="'+esc(cpPagesText)+'">';
+  var statusBtns='<button class="btn cp-seg grow" data-cpstatus="done" style="'+(cpStatus==="done"?"background:var(--blue)":"background:var(--card);color:var(--ink);border:1px solid var(--line)")+'">実施済み</button>'+
+                 '<button class="btn cp-seg grow" data-cpstatus="weak" style="'+(cpStatus==="weak"?"background:var(--red)":"background:var(--card);color:var(--red);border:1px solid var(--line)")+'">苦手</button>';
+  var targetPages=cpParsePages(cpMode,cpFrom,cpTo,cpPagesText);
+  var dupPages=targetPages.filter(function(pg){return !!cpFind(cpKind,cpYear,cpMonth,cpWeek,pg)});
+  var newCount=targetPages.length-dupPages.length;
+  var preview="";
+  if(targetPages.length){
+    preview='<div class="cp-grid" style="margin-top:6px">'+targetPages.map(function(pg){
+      var dup=dupPages.indexOf(pg)>=0;
+      return '<span class="cp-chip'+(dup?" dup":(cpStatus==="weak"?" weak":""))+'" style="min-height:30px;padding:3px 9px;font-size:12px">'+cpCode(cpMonth,cpWeek,pg)+(dup?" 記録済み":"")+"</span>";
+    }).join("")+"</div>"+
+    (dupPages.length?'<p class="small" style="margin:5px 0 0;color:var(--red);font-weight:700">記録済みの '+dupPages.length+'枚は二重登録せずスキップします。</p>':"");
+  }else{
+    preview='<p class="small muted" style="margin:6px 0 0">'+(cpMode==="range"?"ページ範囲を入れてください（例：p.1〜p.6）。":"ページを入れてください（例：1,3,5）。")+"</p>";
+  }
+  var existing=S.classPrints.filter(function(cp){return cp.kind===cpKind&&+cp.year===+cpYear&&+cp.month===+cpMonth&&+cp.week===+cpWeek})
+    .sort(function(a,b){return a.page-b.page});
+  var existHtml="";
+  if(existing.length){
+    existHtml='<div style="font-weight:800;margin-top:12px">'+esc(cpKind)+' '+cpYear+'年'+cpMonth+'月'+CP_WEEK_MARKS[cpWeek-1]+'週（'+existing.length+'枚）'+
+      '<button class="btn subbtn" id="cpDeleteMode" style="min-height:30px;padding:2px 10px;margin-left:8px;font-size:12px;color:'+(cpDeleteMode?"var(--red)":"var(--sub)")+'">'+(cpDeleteMode?"削除モード終了":"削除")+"</button></div>"+
+      '<div class="cp-grid">'+existing.map(function(cp){
+        return '<button class="cp-chip '+cp.status+'" data-cpchip="'+cp.id+'" title="'+esc(cp.date)+(cp.status==="weak"&&cp.remind?" 復習予定 "+fmtMDShort(cp.remind):"")+'">'+cp.code+(cp.status==="reviewed"?" 復":"")+(cpDeleteMode?" ✕":"")+"</button>";
+      }).join("")+"</div>";
+    var weakList=existing.filter(function(cp){return cp.status==="weak"});
+    if(weakList.length){
+      var t0=todayStr();
+      existHtml+='<p class="small" style="margin:7px 0 0">復習予定：'+weakList.map(function(cp){
+        var txt=cp.code+" → "+(cp.remind?fmtMDShort(cp.remind):"―");
+        return (cp.remind&&cp.remind<t0)?'<span style="color:var(--red);font-weight:700">'+txt+"</span>":txt;
+      }).join(" ・ ")+"</p>";
+    }
+    existHtml+='<div class="legend"><span><span class="sw b"></span>実施済み</span><span><span class="sw r"></span>苦手（未復習）</span><span>復＝復習済み</span><span>'+(cpDeleteMode?"タップで削除":"タップで 実施済み→苦手→復習済み")+"</span></div>";
+  }
+  var totalByKind=CP_KINDS.map(function(k){return k+" "+S.classPrints.filter(function(cp){return cp.kind===k}).length+"枚"}).join("・");
+  return '<div class="card">'+header+'<div id="cpBody">'+
+    '<p class="small muted" style="margin:2px 0 0">教材とは別に1枚ずつ記録・累計 '+S.classPrints.length+'枚（'+totalByKind+'）</p>'+
+    '<label class="flabel">種類</label><div class="rowflex">'+kindBtns+"</div>"+
+    '<div class="rowflex" style="align-items:flex-end"><div style="flex:0 0 84px"><label class="flabel">年</label><input type="number" id="cpYear" min="2020" max="2035" inputmode="numeric" value="'+cpYear+'"></div>'+
+    '<div class="grow"><label class="flabel">月</label><select id="cpMonth">'+monthOpts+"</select></div></div>"+
+    '<label class="flabel">週</label><div class="rowflex">'+weekBtns+"</div>"+
+    '<label class="flabel">ページ</label><div class="rowflex" style="margin-bottom:7px">'+modeBtns+"</div>"+pageInputs+preview+
+    '<label class="flabel">状態</label><div class="rowflex">'+statusBtns+"</div>"+
+    '<label class="flabel">メモ（任意・苦手の内容など）</label><input type="text" id="cpMemo" placeholder="メモ" value="'+esc(cpMemo)+'">'+
+    '<button class="btn" id="cpAdd" style="width:100%;margin-top:10px">お教室プリントを登録'+(newCount>0?"（"+newCount+"枚）":"")+"</button>"+
+    existHtml+"</div></div>";
+}
+function bindClassPrints(el){
+  function readInputs(){
+    var y=el.querySelector("#cpYear"),mo=el.querySelector("#cpMonth"),fr=el.querySelector("#cpFrom"),
+        to=el.querySelector("#cpTo"),pg=el.querySelector("#cpPages"),memo=el.querySelector("#cpMemo");
+    if(y&&y.value)cpYear=parseInt(y.value,10)||cpYear;
+    if(mo)cpMonth=parseInt(mo.value,10)||cpMonth;
+    if(fr)cpFrom=fr.value;if(to)cpTo=to.value;if(pg)cpPagesText=pg.value;
+    if(memo)cpMemo=memo.value;
+  }
+  ["#cpYear","#cpMonth","#cpFrom","#cpTo","#cpPages"].forEach(function(sel){
+    var inp=el.querySelector(sel);if(!inp)return;
+    inp.addEventListener("input",readInputs);
+    inp.addEventListener("change",function(){readInputs();renderRecord()});
+  });
+  var memoInp=el.querySelector("#cpMemo");
+  if(memoInp)memoInp.addEventListener("input",readInputs);
+  var toggle=el.querySelector("#cpToggle");
+  if(toggle)toggle.onclick=function(){readInputs();cpOpen=!cpOpen;if(!cpOpen)cpDeleteMode=false;renderRecord()};
+  el.querySelectorAll("[data-cpkind]").forEach(function(b){b.onclick=function(){readInputs();cpKind=b.dataset.cpkind;cpDeleteMode=false;renderRecord()}});
+  el.querySelectorAll("[data-cpweek]").forEach(function(b){b.onclick=function(){readInputs();cpWeek=+b.dataset.cpweek;renderRecord()}});
+  el.querySelectorAll("[data-cpmode]").forEach(function(b){b.onclick=function(){readInputs();cpMode=b.dataset.cpmode;renderRecord()}});
+  el.querySelectorAll("[data-cpstatus]").forEach(function(b){b.onclick=function(){readInputs();cpStatus=b.dataset.cpstatus;renderRecord()}});
+  var dm=el.querySelector("#cpDeleteMode");
+  if(dm)dm.onclick=function(){readInputs();cpDeleteMode=!cpDeleteMode;renderRecord()};
+  el.querySelectorAll("[data-cpchip]").forEach(function(b){b.onclick=function(){
+    var cp=cpById(b.dataset.cpchip);if(!cp)return;
+    if(cpDeleteMode){
+      openConfirm(cp.kind+" "+cp.code+" を削除しますか？",function(){cpDeletePrint(cp.id);save();render();toast("削除しました")});
+      return;
+    }
+    var before=cp.status;
+    cpCyclePrint(cp.id,recDate);
+    save();render();
+    toast(cp.code+" を"+(cp.status==="weak"?"苦手（復習予定は約1ヶ月後）":cp.status==="reviewed"?"復習済み":"実施済み")+"にしました");
+    void before;
+  }});
+  var add=el.querySelector("#cpAdd");
+  if(add)add.onclick=function(){
+    readInputs();
+    if(cpMode==="range"){
+      var a=parseInt(cpFrom,10),bb=parseInt(cpTo,10);
+      if(!(a>=1&&bb>=1)||a>bb){toast("ページ範囲を確認してください（例：p.1〜p.6）");return}
+    }
+    var pages=cpParsePages(cpMode,cpFrom,cpTo,cpPagesText);
+    if(!pages.length){toast("ページを入力してください");return}
+    var res=cpRegister({kind:cpKind,year:cpYear,month:cpMonth,week:cpWeek,pages:pages,status:cpStatus,date:recDate,memo:cpMemo.trim()});
+    if(!res.added.length){toast("すべて記録済みです（二重登録しませんでした）");renderRecord();return}
+    cpMemo="";save();render();
+    toast("お教室プリントを"+res.added.length+"枚登録しました"+(res.skipped.length?"（記録済み"+res.skipped.length+"枚はスキップ）":""));
+  };
+}
 function renderRecord(){
   var el=$("#view-record");
   if(!S.drills.length){
-    el.innerHTML='<h1>記録</h1><div class="card empty">教材がまだありません。<br>「保存」タブからバックアップを読み込むか、教材を追加してください。</div>';return;
+    el.innerHTML='<h1>記録</h1><div class="card"><label class="flabel" style="margin-top:0">日付</label><input type="date" id="recDate" value="'+recDate+'"></div>'+classPrintCardHtml()+
+      '<div class="card empty">教材がまだありません。<br>「保存」タブからバックアップを読み込むか、教材を追加してください。</div>';
+    $("#recDate").onchange=function(e){recDate=e.target.value;cpSyncDefaultsFromDate();renderRecord()};
+    bindClassPrints(el);
+    return;
   }
   if(!recDrillId||!drillById(recDrillId)){var firstActive=S.drills.filter(function(x){return x.status!=="終了"})[0]||S.drills[0];recDrillId=firstActive.id}
   var d=drillById(recDrillId);
@@ -780,14 +1118,15 @@ function renderRecord(){
    '<div class="legend"><span><span class="sw b"></span>実施済み</span><span><span class="sw r"></span>苦手（未復習）</span><span><span class="sw b"></span>＋復＝苦手だったが復習済み</span><span><span class="sw o"></span>枠＝選んだ日に変更したページ</span><span>'+(repeatMode?"タップで「もう一度やった」の付け外し":"タップするたびに切り替わります")+'</span></div>'+
    '<div style="height:1.45em" aria-hidden="true"></div>'+
    '<button class="btn" id="recSave" style="width:100%"'+((Object.keys(pending).length+Object.keys(repeatPending).length)?"":' disabled')+'>'+((Object.keys(pending).length+Object.keys(repeatPending).length)?("保存する（変更 "+(Object.keys(pending).length+Object.keys(repeatPending).length)+"件）"):"保存する")+'</button></div>'+
+   classPrintCardHtml()+
    '<div class="card"><div style="font-weight:800;margin-bottom:6px">その他の記録</div>'+
-   '<label class="flabel" style="margin-top:0">項目名（なわとび、お教室の復習プリント など）</label><input type="text" id="freeTitle" placeholder="項目名">'+
+   '<label class="flabel" style="margin-top:0">項目名（運動、工作、巧緻性など）</label><input type="text" id="freeTitle" placeholder="項目名（運動、工作、巧緻性など）">'+
    '<label class="flabel">メモ（任意）</label><input type="text" id="freeMemo" placeholder="メモ">'+
    '<button class="btn" id="freeAdd" style="width:100%;margin-top:10px">この日に追加</button>'+freeList+"</div>"+
    '<div class="card"><div style="font-weight:800;margin-bottom:2px">苦手メモ</div>'+memoHtml+"</div>"+
    '<div class="card"><div style="font-weight:800;margin-bottom:2px">直近の記録</div>'+recentHtml+"</div>";
   var bp=$("#backProg");if(bp)bp.onclick=function(){returnToProgress=false;switchTab("progress");setTimeout(function(){window.scrollTo(0,progressScrollY)},50)};
-  $("#recDate").onchange=function(e){recDate=e.target.value;pending={};repeatPending={};memoEditPage=null;renderRecord()};
+  $("#recDate").onchange=function(e){recDate=e.target.value;pending={};repeatPending={};memoEditPage=null;cpSyncDefaultsFromDate();renderRecord()};
   var ddOpen=false;var ddBtn=$("#ddBtn"),ddL=$("#ddList");
   /* Opening the picker scrolls the list so the currently selected drill is
      in view (centered when possible). Without this the long grouped list
@@ -876,6 +1215,7 @@ function renderRecord(){
     S.freeLogs.push({id:uid(),date:recDate,title:t,memo:$("#freeMemo").value.trim()});save();render();toast("追加しました");
   };
   el.querySelectorAll("[data-delfree2]").forEach(function(b){b.onclick=function(){S.freeLogs=S.freeLogs.filter(function(f){return f.id!==b.dataset.delfree2});save();render()}});
+  bindClassPrints(el);
 }
 </script>
 <script>
@@ -892,7 +1232,14 @@ function renderProgress(){
   var stoppedCount=S.drills.filter(function(d){return d.status==="終了"&&effStatus(d)!=="完了"}).length;
   var doneCount=S.drills.filter(function(d){return effStatus(d)==="完了"}).length;
   var headLine="全"+S.drills.length+"冊（進行中 "+activeCount+(pausedCount?" ・ 一時ストップ "+pausedCount:"")+(stoppedCount?" ・ 終了 "+stoppedCount:"")+(doneCount?" ・ 完了 "+doneCount:"")+"）";
-  var html='<h1>進捗</h1><p class="muted" style="margin:0 2px 8px">'+headLine+'</p><div class="chips">';
+  var html='<h1>進捗</h1><p class="muted" style="margin:0 2px 8px">'+headLine+'</p>';
+  ensureClassData();
+  if(S.classPrints.length){
+    var cpWeak=S.classPrints.filter(function(cp){return cp.status==="weak"}).length;
+    var cpByKind=CP_KINDS.map(function(k){return k+" "+S.classPrints.filter(function(cp){return cp.kind===k}).length+"枚"}).join("・");
+    html+='<div class="card" style="padding:10px 12px"><div style="font-weight:800">お教室プリント 累計 '+S.classPrints.length+'枚</div><div class="small muted" style="margin-top:2px">'+cpByKind+(cpWeak?"・要復習 "+cpWeak+"枚":"")+'</div></div>';
+  }
+  html+='<div class="chips">';
   ordered.forEach(function(s,i){html+='<button class="chip" data-jump="sec'+i+'">'+esc(s)+"</button>"});
   html+="</div>";
   ordered.forEach(function(s,i){
@@ -952,12 +1299,22 @@ var reviewSearch="";var reviewDate=todayStr();
 var reviewPausedOpen=false;
 function reviewItems(){
   var items=[];
+  ensureClassData();
+  S.classPrints.forEach(function(cp){if(cp.status==="weak")items.push({isClass:true,print:cp,page:cp.page,st:{remind:cp.remind,first:cp.date,memo:cp.memo,rc:cp.rc},paused:false,fromPaused:false})});
   S.drills.forEach(function(d){var es=effStatus(d);if(d.status==="終了")return;var m=S.pages[d.id]||{};Object.keys(m).forEach(function(k){var st=m[k];if(st&&st.s==="weak")items.push({drill:d,page:+k,st:st,paused:es==="一時ストップ"&&!st.main,fromPaused:es==="一時ストップ"&&!!st.main})})});
   items.sort(function(a,b){return String(a.st.remind||"9999").localeCompare(String(b.st.remind||"9999"))});
   return items;
 }
 function reviewCard(it){
   var overdue=it.st.remind&&it.st.remind<=todayStr();
+  if(it.isClass){
+    var cp=it.print;
+    return '<div class="card'+(overdue?" due-card":"")+'"><div class="rv-series">お教室プリント・'+esc(cp.kind)+'</div><div class="rv-name"><span class="pg">'+esc(cp.code)+'</span></div>'+
+    '<div class="rowflex" style="margin-top:6px"><span class="small" style="font-size:14px;'+(overdue?"color:var(--red);font-weight:700":"")+'">復習予定 '+fmtMD(it.st.remind)+'</span><label class="datebtn" title="日付を変更">📅<input type="date" data-cprvdate="'+cp.id+'" value="'+(cp.remind||"")+'"></label>'+
+    '<span class="small muted" style="font-size:14px">実施日 '+(cp.date?fmtMD(cp.date):"―")+(cp.rc?" ・ 復習 "+cp.rc+"回目":"")+'</span></div>'+
+    (cp.memo?'<div class="memo-line small" style="margin-top:5px">メモ：'+esc(cp.memo)+"</div>":"")+
+    '<div class="rowflex" style="margin-top:8px"><button class="btn grow" data-cprvdone="'+cp.id+'">復習した</button><button class="btn grow" data-cprvstill="'+cp.id+'" style="background:#fff;color:var(--red);border:1.5px solid var(--red);font-weight:700">まだ苦手（+1ヶ月）</button></div></div>';
+  }
   var extra="";
   if(it.paused)extra='<div class="rowflex" style="margin-top:6px"><span class="grow"></span><button class="btn subbtn" data-rvmain="'+it.drill.id+"|"+it.page+'" style="min-height:34px;padding:4px 12px">メインに戻す</button></div>';
   else if(it.fromPaused)extra='<div class="rowflex" style="margin-top:6px"><span class="tag graypill">一時ストップ中の教材</span><span class="grow"></span><button class="btn subbtn" data-rvpause="'+it.drill.id+"|"+it.page+'" style="min-height:34px;padding:4px 10px">ストップ側に戻す</button></div>';
@@ -976,10 +1333,10 @@ function renderReview(){
   var html='<h1>復習</h1>';
   html+='<div class="card" style="padding:10px 12px"><label class="flabel" style="margin:0 0 4px">記録する日付（「復習した」「まだ苦手」に使う日付）</label><input type="date" id="rvRecDate" value="'+reviewDate+'"></div>';
   if(!items.length){
-    html+='<div class="card"><div style="font-weight:800">復習待ちのページはありません</div><p class="small muted" style="margin:6px 0 0">記録で「苦手」にしたページが、約1ヶ月後にここへ出てきます。</p></div>';
+    html+='<div class="card"><div style="font-weight:800">復習待ちのページはありません</div><p class="small muted" style="margin:6px 0 0">記録で「苦手」にしたページやお教室プリントが、約1ヶ月後にここへ出てきます。</p></div>';
   } else {
     html+='<p style="font-weight:800;margin:0 2px 6px">復習リスト 全'+mainAll.length+'件 <span class="muted small" style="font-weight:400">復習期日の早い順に並んでいます</span></p>'+
-     '<div class="card" style="padding:8px 10px"><input type="search" id="rvSearch" style="font-size:16px" placeholder="教材名やページ番号で絞り込む（例：はさみぎり、24）" value="'+esc(reviewSearch)+'"></div>'+
+     '<div class="card" style="padding:8px 10px"><input type="search" id="rvSearch" style="font-size:16px" placeholder="教材名・ページ・コードで絞り込む（例：はさみぎり、12-②-1）" value="'+esc(reviewSearch)+'"></div>'+
      '<div id="rvResults"></div>';
   }
   html+='<div class="page-end" style="height:2px" aria-hidden="true"></div><div class="fab-col"><button class="fab" id="fabTop" title="先頭へ">↑</button><button class="fab" id="fabBottom" title="一番下へ">↓</button></div>';
@@ -1008,7 +1365,7 @@ function renderReviewResults(){
   var items=reviewItems();
   var pausedAll=items.filter(function(x){return x.paused});
   var q=reviewSearch.trim().toLowerCase();
-  function matchRv(x){if(!q)return true;return x.drill.name.toLowerCase().indexOf(q)>=0||shortOf(x.drill.name).toLowerCase().indexOf(q)>=0||String(x.page)===q.replace(/^p\.?/,"")}
+  function matchRv(x){if(!q)return true;if(x.isClass)return x.print.kind.toLowerCase().indexOf(q)>=0||x.print.code.toLowerCase().indexOf(q)>=0||"お教室プリント".indexOf(q)>=0;return x.drill.name.toLowerCase().indexOf(q)>=0||shortOf(x.drill.name).toLowerCase().indexOf(q)>=0||String(x.page)===q.replace(/^p\.?/,"")}
   var main=items.filter(function(x){return !x.paused}).filter(matchRv);
   var paused=pausedAll.filter(matchRv);
   var t=todayStr();
@@ -1053,6 +1410,15 @@ function renderReviewResults(){
   }});
   box.querySelectorAll("[data-rvpause]").forEach(function(b){b.onclick=function(){
     var pp=b.dataset.rvpause.split("|");var mm=pageMap(pp[0]);if(mm[pp[1]]){delete mm[pp[1]].main;save();render();toast("一時ストップ側に戻しました")}
+  }});
+  box.querySelectorAll("[data-cprvdone]").forEach(function(b){b.onclick=function(){
+    if(cpReviewPrint(b.dataset.cprvdone,"done",reviewDate||todayStr())){save();render();toast("復習済みにしました")}
+  }});
+  box.querySelectorAll("[data-cprvstill]").forEach(function(b){b.onclick=function(){
+    if(cpReviewPrint(b.dataset.cprvstill,"still",reviewDate||todayStr())){save();render();toast("まだ苦手として記録しました（期日は約1ヶ月後）")}
+  }});
+  box.querySelectorAll("[data-cprvdate]").forEach(function(inp){inp.onchange=function(){
+    var cp=cpById(inp.dataset.cprvdate);if(cp&&inp.value){cp.remind=inp.value;save();render();toast("復習予定日を変更しました")}
   }});
   box.querySelectorAll("details").forEach(function(dt){dt.addEventListener("toggle",function(){if(dt.classList.contains("paused-sec"))reviewPausedOpen=dt.open;updateFab()})});
   updateFab();
@@ -1122,7 +1488,7 @@ function renderSave(){
   '<div class="card"><div style="font-weight:800">文字の大きさ</div><p class="small muted">アプリ全体（タブバーも含む）の表示の大きさを切り替えます。設定はこの端末に保存され、次回開いたときもそのまま使えます。</p>'+
   '<div class="rowflex">'+fsBtn("std","標準")+fsBtn("big","大きめ")+fsBtn("xl","特大")+"</div></div>"+
   '<div class="card"><div style="font-weight:800">バックアップ</div><p class="small muted">データはこの端末のブラウザ内（localStorage）にのみ保存され、外部に送信されることはありません。週に1回ほど書き出しをして保管してください。</p>'+
-  '<p class="small muted">ファイルの版：2026-12-03 v22（記録タブに「🔁 もう一度やった」モードを追加：グリッド上の切り替えボタンで通常モードと切り替え、実施済み（青）・復習済み（青＋復）のページをタップすると、選んだ日に再実施した印（白枠）が付く（再タップで取り消し。未実施・苦手（赤）のページは対象外で薄く表示）。保存するとページの状態（done／reviewed・初回実施日・苦手登録・復習予定日）は一切変えず、その日の学習ログに再実施（repeat）として記録される。保存ボタンの「変更 N件」には再実施の件数も数え、再実施だけでも保存できる。ログタブでは従来どおり🔁で表示され、週間集計の延べ枚数にも含まれる。ログの✕取り消しでは再実施のログだけが消え、ページの状態は変わらない。保存形式は変更なし。あわせて v21 の内容：新教材「(新版)ばっちりくんドリル 51. 線対称図形【基礎編】」（30ページ・未着手）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。同じ番号の別シリーズ教材（単元別51「重ね点図形」）とは区別して判定する。復習タブの「一時ストップ中の教材の復習」は、開いた状態で「メインに戻す」などを押しても再描画で閉じないよう開閉状態を保持。記録タブの教材プルダウンは、開いたときに選択中の教材が見える位置までスクロールして開くよう変更。あわせて v20 の内容：復習リストに完了済みのページが残る不具合を修正：旧形式バックアップの取り込みで、苦手エントリの done（完了）は「そのエントリの全ページが復習済み」の意味として解釈するよう変更（従来は donePages に載ったページだけを復習済みとみなしていたため、完了済みのページが未復習として復活していた）。取り込み済みの既存データも、読み込み時に一度だけ自動修復する：苦手登録より後の学習ログがあり、その後苦手として再登録されていないページを、復習済み（復習日＝そのログの日付）に直す。単体版で記録したデータの状態は変わらない。あわせて v19 の内容：ログの日別表示で、同じ日・同じ教材の記録が複数のカードに分かれる不具合を修正：記録方法が違っても（記録タブ／復習の「復習した」／「やった・まだ苦手」など）「日付×教材」で1枚のカードにまとめ、全ページをページ番号順に横並び表示。日の集計の「◯冊」は教材数で数え直し。✕の取り消しはまとめたカード内の全ページから選べる。記録ページの「直近の記録」も同日の分を1行にまとめ、日付を固定幅の列にしてページの開始位置が縦にそろうようにした。進捗の並びは全シリーズで番号順に統一し、完了した教材も最後尾に送らず番号の位置に置く（記録の教材プルダウンも同じ）。新教材「ひとりでとっくん単元別 83 3×3方眼上の記憶」（30ページ）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。保存形式は変更なし）</p>'+
+  '<p class="small muted">ファイルの版：2026-12-15 v24（記録タブの並びを「教材→お教室プリント→その他の記録」にし、お教室プリント欄は通常は見出し行だけの折りたたみ表示に変更：見出しをタップしたときだけ種類・年月週・ページ等の入力と記録済みコード一覧が開き、記録タブを開き直すとまた折りたたまれる。その他の記録の項目名の例を「運動、工作、巧緻性など」に変更（お教室プリントは専用欄で記録するため例から外した）。既存のお教室プリント・その他の記録データと保存形式はそのまま。あわせて v23 の内容：お教室プリントの記録を追加：教材（総ページ数あり）とは別に、種類（メリー宿題／メリー復習／その他）・年・月・週（①〜⑤）・ページで1枚ずつ記録し、「12-②-1」のようなコードで表示。ページは範囲（p.1〜p.6）でも個別（1,3,5）でも一括登録でき、同じ種類・同じコードの記録済み分は二重登録せずスキップして知らせる。状態は実施済み／苦手で、登録済みコードをタップすると実施済み→苦手→復習済みと切り替わり、苦手は約1ヶ月後の復習予定が付いて復習タブにも出る（復習した／まだ苦手・日付変更に対応）。ログタブでは日ごとの内訳（おうち◯枚＋お教室プリント◯枚＝合計）と今週の枚数内訳を表示し、進捗タブにも累計と種類別内訳を出す。JSONバックアップには classPrints（プリント本体）と classLogs（実施・復習の日付イベント）として含まれ、週間集計でもおうちドリルと分けて数えられる。旧バックアップの読み込みではお教室プリントは空で始まり、既存データはそのまま。あわせて v22 の内容：記録タブに「🔁 もう一度やった」モードを追加：グリッド上の切り替えボタンで通常モードと切り替え、実施済み（青）・復習済み（青＋復）のページをタップすると、選んだ日に再実施した印（白枠）が付く（再タップで取り消し。未実施・苦手（赤）のページは対象外で薄く表示）。保存するとページの状態（done／reviewed・初回実施日・苦手登録・復習予定日）は一切変えず、その日の学習ログに再実施（repeat）として記録される。保存ボタンの「変更 N件」には再実施の件数も数え、再実施だけでも保存できる。ログタブでは従来どおり🔁で表示され、週間集計の延べ枚数にも含まれる。ログの✕取り消しでは再実施のログだけが消え、ページの状態は変わらない。保存形式は変更なし。あわせて v21 の内容：新教材「(新版)ばっちりくんドリル 51. 線対称図形【基礎編】」（30ページ・未着手）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。同じ番号の別シリーズ教材（単元別51「重ね点図形」）とは区別して判定する。復習タブの「一時ストップ中の教材の復習」は、開いた状態で「メインに戻す」などを押しても再描画で閉じないよう開閉状態を保持。記録タブの教材プルダウンは、開いたときに選択中の教材が見える位置までスクロールして開くよう変更。あわせて v20 の内容：復習リストに完了済みのページが残る不具合を修正：旧形式バックアップの取り込みで、苦手エントリの done（完了）は「そのエントリの全ページが復習済み」の意味として解釈するよう変更（従来は donePages に載ったページだけを復習済みとみなしていたため、完了済みのページが未復習として復活していた）。取り込み済みの既存データも、読み込み時に一度だけ自動修復する：苦手登録より後の学習ログがあり、その後苦手として再登録されていないページを、復習済み（復習日＝そのログの日付）に直す。単体版で記録したデータの状態は変わらない。あわせて v19 の内容：ログの日別表示で、同じ日・同じ教材の記録が複数のカードに分かれる不具合を修正：記録方法が違っても（記録タブ／復習の「復習した」／「やった・まだ苦手」など）「日付×教材」で1枚のカードにまとめ、全ページをページ番号順に横並び表示。日の集計の「◯冊」は教材数で数え直し。✕の取り消しはまとめたカード内の全ページから選べる。記録ページの「直近の記録」も同日の分を1行にまとめ、日付を固定幅の列にしてページの開始位置が縦にそろうようにした。進捗の並びは全シリーズで番号順に統一し、完了した教材も最後尾に送らず番号の位置に置く（記録の教材プルダウンも同じ）。新教材「ひとりでとっくん単元別 83 3×3方眼上の記憶」（30ページ）を追加：既存データの読み込み時に未登録なら自動で1冊だけ追加され、旧形式バックアップの取り込み時にも含まれる。保存形式は変更なし）</p>'+
   '<button class="btn" id="svExport" style="width:100%">JSONを書き出す（ダウンロード）</button>'+
   '<button class="btn subbtn" id="svHtml" style="width:100%;margin-top:8px">単体HTMLを書き出す（muse-drill-tracker.html）</button>'+
   '<label class="flabel">バックアップを読み込む（旧GitHub版の形式にも対応）</label><input type="file" id="svImport" accept=".json,application/json"></div>'+
@@ -1131,7 +1497,7 @@ function renderSave(){
   '<label class="flabel">総ページ数（空欄なら名前から自動判定）</label><input type="number" id="svNewTotal" min="0" placeholder="30">'+
   '<button class="btn" id="svAdd" style="width:100%;margin-top:10px">追加する</button></div>'+
   '<div class="card"><div style="font-weight:800">iPhoneでアプリのように使う</div><p class="small">Safariでこのページを開き、共有ボタン →「ホーム画面に追加」を選ぶと、アプリのようにホーム画面から開けます。このファイル1つで動くので、GitHub Pagesなどに置いてもそのまま使えます。</p>'+
-  '<p class="small muted">現在のデータ：教材 '+S.drills.length+'冊 ／ ログ '+S.logs.length+'件 ／ 自由記録 '+S.freeLogs.length+'件 ／ 良問 '+S.goods.length+'件</p>'+
+  '<p class="small muted">現在のデータ：教材 '+S.drills.length+'冊 ／ ログ '+S.logs.length+'件 ／ お教室プリント '+(S.classPrints||[]).length+'枚 ／ 自由記録 '+S.freeLogs.length+'件 ／ 良問 '+S.goods.length+'件</p>'+
   '<button class="btn danger" id="svWipe" style="width:100%">データをすべて削除</button></div>';
   el.querySelectorAll("[data-fs]").forEach(function(b){b.onclick=function(){
     try{localStorage.setItem(FS_KEY,b.dataset.fs)}catch(e){}
@@ -1157,7 +1523,7 @@ function renderSave(){
         if(data.app==="doriru-tracker"&&data.version===2){importOwn(data)}
         else if(data.drills&&data.logs){importOld(data)}
         else{toast("対応していない形式のファイルです");return}
-        recDrillId=null;pending={};repeatPending={};logSelDate=null;logShowAll=true;switchTab("log");toast("読み込みました");
+        recDrillId=null;pending={};repeatPending={};logSelDate=null;logShowAll=true;cpYear=null;cpMonth=null;cpWeek=null;cpDeleteMode=false;cpOpen=false;switchTab("log");toast("読み込みました");
       }catch(err){toast("読み込みに失敗しました")}
     };r.readAsText(f);
   };
@@ -1167,7 +1533,7 @@ function renderSave(){
     var d={id:uid(),name:name,total:$("#svNewTotal").value===""?inferTotal(name):Math.max(0,parseInt($("#svNewTotal").value,10)||0),memo:"",status:"進行中"};
     S.drills.push(d);save();render();toast("追加しました");
   };
-  $("#svWipe").onclick=function(){openConfirm("すべてのデータを削除しますか？（元に戻せません）",function(){S=blankState();save();recDrillId=null;switchTab("save");toast("削除しました")})};
+  $("#svWipe").onclick=function(){openConfirm("すべてのデータを削除しますか？（元に戻せません）",function(){S=blankState();save();recDrillId=null;cpYear=null;cpMonth=null;cpWeek=null;cpDeleteMode=false;cpOpen=false;switchTab("save");toast("削除しました")})};
 }
 
 /* ============ init ============ */
